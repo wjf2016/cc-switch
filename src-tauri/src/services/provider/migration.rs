@@ -134,7 +134,7 @@ struct SourceCredentials {
 }
 
 pub fn list_sources(state: &AppState) -> Result<Vec<ClaudeProviderMigrationSource>, AppError> {
-    let providers = state.db.get_all_providers(AppType::Claude.as_str())?;
+    let providers = state.db.get_all_providers(&AppType::Claude)?;
     Ok(providers
         .values()
         .map(|provider| match source_credentials(provider) {
@@ -278,7 +278,7 @@ fn prepare_items(
     request: &ClaudeProviderMigrationRequest,
     target: MigrationTarget,
 ) -> Result<(Vec<PreparedItem>, Vec<String>), AppError> {
-    let providers = state.db.get_all_providers(AppType::Claude.as_str())?;
+    let providers = state.db.get_all_providers(&AppType::Claude)?;
     let selected_ids = requested_ids(request, &providers);
     let mut prepared = Vec::new();
     let mut warnings = Vec::new();
@@ -715,7 +715,7 @@ fn target_conflicts(
     let mut existing = HashSet::new();
     match target {
         MigrationTarget::Pi => {
-            existing.extend(state.db.get_provider_ids(AppType::Pi.as_str())?);
+            existing.extend(state.db.get_provider_ids(&AppType::Pi)?);
             existing.extend(
                 crate::pi_config::read_pi_native_providers()?
                     .keys()
@@ -723,7 +723,7 @@ fn target_conflicts(
             );
         }
         MigrationTarget::Codex => {
-            existing.extend(state.db.get_provider_ids(AppType::Codex.as_str())?);
+            existing.extend(state.db.get_provider_ids(&AppType::Codex)?);
         }
     }
     Ok(items

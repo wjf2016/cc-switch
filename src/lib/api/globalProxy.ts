@@ -37,6 +37,28 @@ export interface DeleteProxyServerResult {
 }
 
 /**
+ * 获取全局代理 URL
+ *
+ * @returns 代理 URL，null 表示未配置（直连）
+ */
+export async function getGlobalProxyUrl(): Promise<string | null> {
+  return invoke<string | null>("get_global_proxy_url");
+}
+
+/**
+ * 设置全局代理 URL
+ *
+ * @param url - 代理 URL（如 http://127.0.0.1:7890 或 socks5://127.0.0.1:1080）
+ *              空字符串表示清除代理（直连）
+ */
+export async function setGlobalProxyUrl(url: string): Promise<void> {
+  try {
+    return await invoke("set_global_proxy_url", { url });
+  } catch (error) {
+    throw new Error(typeof error === "string" ? error : String(error));
+  }
+}
+/**
  * 检测到的代理
  */
 export interface DetectedProxy {
@@ -82,4 +104,37 @@ export async function testProxyUrl(url: string): Promise<ProxyTestResult> {
  */
 export async function scanLocalProxies(): Promise<DetectedProxy[]> {
   return invoke<DetectedProxy[]>("scan_local_proxies");
+}
+
+export type DiagnosticError =
+  | "network"
+  | "http"
+  | "invalidResponse"
+  | "unavailable";
+
+export interface IpReport {
+  samples: {
+    source: string;
+    ip: string | null;
+    latencyMs: number;
+    error: DiagnosticError | null;
+  }[];
+  location: {
+    ip: string;
+    country: string | null;
+    region: string | null;
+    city: string | null;
+    connection: {
+      asn: number | null;
+      isp: string | null;
+      org: string | null;
+    } | null;
+    timezone: { id: string | null; utc: string | null } | null;
+  } | null;
+  locationError: DiagnosticError | null;
+}
+
+/** An empty URL follows CC Switch's system proxy behavior. */
+export function diagnoseIp(url: string): Promise<IpReport> {
+  return invoke<IpReport>("diagnose_ip", { url });
 }

@@ -11,6 +11,8 @@ import {
   getProxyServers,
   saveProxyServers,
   deleteProxyServer,
+  getGlobalProxyUrl,
+  setGlobalProxyUrl,
   testProxyUrl,
   scanLocalProxies,
   type DeleteProxyServerResult,
@@ -19,6 +21,43 @@ import {
   type ProxyTestResult,
   type DetectedProxy,
 } from "@/lib/api/globalProxy";
+
+/**
+ * 获取全局代理 URL
+ */
+export function useGlobalProxyUrl() {
+  return useQuery({
+    queryKey: ["globalProxyUrl"],
+    queryFn: getGlobalProxyUrl,
+    staleTime: 30 * 1000,
+  });
+}
+
+/**
+ * 设置全局代理 URL
+ */
+export function useSetGlobalProxyUrl() {
+  const queryClient = useQueryClient();
+  const { t } = useTranslation();
+
+  return useMutation({
+    mutationFn: setGlobalProxyUrl,
+    onSuccess: () => {
+      toast.success(t("settings.globalProxy.saved"));
+      queryClient.invalidateQueries({ queryKey: ["globalProxyUrl"] });
+      queryClient.invalidateQueries({ queryKey: ["upstreamProxyStatus"] });
+    },
+    onError: (error: unknown) => {
+      const message =
+        error instanceof Error
+          ? error.message
+          : typeof error === "string"
+            ? error
+            : "Unknown error";
+      toast.error(t("settings.globalProxy.saveFailed", { error: message }));
+    },
+  });
+}
 
 export function useProxyServers() {
   return useQuery({
@@ -117,6 +156,9 @@ export function useTestProxy() {
   });
 }
 
+/**
+ * 扫描本地代理
+ */
 export function useScanProxies() {
   const { t } = useTranslation();
 

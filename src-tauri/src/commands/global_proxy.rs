@@ -1,6 +1,8 @@
 //! 代理服务器池相关命令
 //!
-//! 提供代理服务器池的增删改查、连通性测试和本地代理扫描能力。
+//! 提供代理服务器池与出站代理相关的 Tauri 命令。
+
+use super::run_db_task;
 use crate::database::dao::proxy_servers::{DeleteProxyServerResult, ProxyServer};
 use crate::proxy::http_client;
 use crate::store::AppState;
@@ -20,6 +22,30 @@ pub struct ProxyServerPayload {
 #[tauri::command]
 pub fn get_proxy_servers(state: tauri::State<'_, AppState>) -> Result<Vec<ProxyServer>, String> {
     state.db.list_proxy_servers().map_err(|e| e.to_string())
+}
+
+/// Inspect the selected outbound route without persisting or changing it.
+#[tauri::command]
+pub async fn diagnose_ip(url: String) -> Result<crate::services::ip_diagnostics::IpReport, String> {
+    crate::services::ip_diagnostics::diagnose(&url).await
+}
+
+/// 获取全局代理 URL
+///
+/// 返回当前配置的代理 URL，null 表示直连。
+#[tauri::command]
+pub async fn get_global_proxy_url(
+    state: tauri::State<'_, AppState>,
+) -> Result<Option<String>, String> {
+    let result = run_db_task(&state, |state| state.db.get_global_proxy_url()).await?;
+    log::debug!(
+        "[GlobalProxy] [GP-010] Read from database: {}",
+        result
+            .as_ref()
+            .map(|u| http_client::mask_url(u))
+            .unwrap_or_else(|| "None".to_string())
+    );
+    Ok(result)
 }
 
 #[tauri::command]
@@ -58,6 +84,48 @@ pub fn save_proxy_servers(
             })
             .map_err(map_proxy_server_db_error)?;
     }
+
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn set_global_proxy_url(
+    state: tauri::State<'_, AppState>,
+    url: String,
+) -> Result<(), String> {
+    // 调试：显示接收到的 URL 信息（不包含敏感内容）
+    let has_auth = url.contains('@') && (url.starts_with("http://") || url.starts_with("socks"));
+    log::debug!(
+        "[GlobalProxy] [GP-011] Received URL: length={}, has_auth={}",
+        url.len(),
+        has_auth
+    );
+
+    let url_opt = if url.trim().is_empty() {
+        None
+    } else {
+        Some(url.as_str())
+    };
+
+    // 1. 先验证代理配置是否有效（不应用）
+    http_client::validate_proxy(url_opt)?;
+
+    // 2. 验证成功后保存到数据库
+    let stored = url_opt.map(str::to_owned);
+    run_db_task(&state, move |state| {
+        state.db.set_global_proxy_url(stored.as_deref())
+    })
+    .await?;
+
+    // 3. DB 写入成功后再应用到运行态
+    http_client::apply_proxy(url_opt)?;
+
+    log::info!(
+        "[GlobalProxy] [GP-009] Configuration updated: {}",
+        url_opt
+            .map(http_client::mask_url)
+            .unwrap_or_else(|| "direct connection".to_string())
+    );
 
     Ok(())
 }
@@ -139,6 +207,17 @@ pub async fn test_proxy_url(url: String) -> Result<ProxyTestResult, String> {
     })
 }
 
+/// 出站代理状态信息
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UpstreamProxyStatus {
+    /// 是否启用代理
+    pub enabled: bool,
+    /// 代理 URL
+    pub proxy_url: Option<String>,
+}
+
+/// 检测到的代理信息
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DetectedProxy {
