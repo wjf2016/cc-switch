@@ -32,8 +32,11 @@ export interface GeminiProviderPreset extends PresetFamilyFields {
    * Antigravity 专用的模型表（Gemini CLI 不读），第一个是默认模型。写了以后 agy 只显示这几个，
    * 不再向上游取列表，所以只填这家公开资料里有、走 Gemini 原生协议、并且同一个 Key 分组
    * 都能用的型号（2026-12-07 逐家核对，没写出处的取自 `/api/pricing` 或模型广场）；只有一个型号或 ID 带 `google/` 前缀的不填。
+   * 例外：查不到公开列表的几家按维护者判断填了多数中转都有的三个，各自有注释。
    */
   agyModels?: AgyPresetModel[];
+  /** 接口格式，不填是 Gemini 原生。Gemini CLI 只会发原生格式，填了 Chat 的只在 Antigravity 显示 */
+  apiFormat?: "openai_chat";
   theme?: GeminiPresetTheme;
   // 图标配置
   icon?: string; // 图标名称
@@ -48,7 +51,8 @@ export const geminiProviderPresets: GeminiProviderPreset[] = [
     settingsConfig: {
       env: {},
     },
-    description: "Google 官方 Gemini API (OAuth)",
+    // Gemini CLI 已于 2026-06-18 对个人账号停服，OAuth 只剩 Code Assist 企业版能用；agy 的官方登录不受影响
+    description: "Google 官方 OAuth（Gemini CLI 仅限 Code Assist 企业版）",
     category: "official",
     partnerPromotionKey: "google-official",
     theme: {
@@ -62,15 +66,15 @@ export const geminiProviderPresets: GeminiProviderPreset[] = [
   // ===== 赞助商预设：文件顺序与 README 赞助商表对齐（仅维护约定；应用内一律按显示名排序，不置顶）=====
   {
     name: "PackyCode",
-    websiteUrl: "https://www.packyapi.ai",
-    apiKeyUrl: "https://www.packyapi.ai/register?aff=cc-switch",
+    websiteUrl: "https://www.packyapi.net",
+    apiKeyUrl: "https://www.packyapi.net/register?aff=cc-switch",
     settingsConfig: {
       env: {
-        GOOGLE_GEMINI_BASE_URL: "https://www.packyapi.ai",
+        GOOGLE_GEMINI_BASE_URL: "https://www.packyapi.net",
         GEMINI_MODEL: "gemini-3.8-flash",
       },
     },
-    baseURL: "https://www.packyapi.ai",
+    baseURL: "https://www.packyapi.net",
     model: "gemini-3.8-flash",
     // gemini 分组有这三个；Argon 只在 gemini-slb 分组（2026-12-07 定价接口）
     agyModels: ["gemini-4-hydrogen", "gemini-4-neon", "gemini-4-carbon"],
@@ -79,6 +83,7 @@ export const geminiProviderPresets: GeminiProviderPreset[] = [
     isPartner: true,
     partnerPromotionKey: "packycode",
     endpointCandidates: [
+      "https://www.packyapi.net",
       "https://www.packyapi.ai",
       "https://cf.api.fan",
       "https://slb-v1.api.fan",
@@ -88,42 +93,48 @@ export const geminiProviderPresets: GeminiProviderPreset[] = [
   },
   {
     name: "APINebula",
-    websiteUrl: "https://apinebula.ai",
-    apiKeyUrl: "https://apinebula.ai/VjM74M",
+    websiteUrl: "https://apinebula.cc",
+    apiKeyUrl: "https://apinebula.cc/VjM74M",
     settingsConfig: {
       env: {
-        GOOGLE_GEMINI_BASE_URL: "https://apinebula.ai",
+        GOOGLE_GEMINI_BASE_URL: "https://apinebula.cc",
         GEMINI_API_KEY: "",
         GEMINI_MODEL: "gemini-3.8-flash",
       },
     },
-    baseURL: "https://apinebula.ai",
+    baseURL: "https://apinebula.cc",
     model: "gemini-3.8-flash",
     agyModels: ["gemini-4-hydrogen", "gemini-4-neon", "gemini-4-carbon"],
     description: "APINebula",
     category: "third_party",
     isPartner: true,
     partnerPromotionKey: "apinebula",
-    endpointCandidates: ["https://apinebula.ai"],
+    endpointCandidates: ["https://apinebula.cc", "https://apinebula.ai"],
     icon: "apinebula",
   },
   {
     name: "AICodeMirror",
-    websiteUrl: "https://www.aicodemirror.ai",
-    apiKeyUrl: "https://www.aicodemirror.ai/register?invitecode=9915W3",
+    websiteUrl: "https://www.aicodemirror.net",
+    apiKeyUrl: "https://www.aicodemirror.net/register?invitecode=9915W3",
     settingsConfig: {
       env: {
-        GOOGLE_GEMINI_BASE_URL: "https://api.aicodemirror.ai/api/gemini",
+        GOOGLE_GEMINI_BASE_URL: "https://api.aicodemirror.net",
         GEMINI_MODEL: "gemini-3.8-flash",
       },
     },
-    baseURL: "https://api.aicodemirror.ai/api/gemini",
+    baseURL: "https://api.aicodemirror.net",
     model: "gemini-3.8-flash",
+    // 型号查不到公开列表，按多数中转都有的三个填，未用真 Key 验证（2026-12-07）
+    agyModels: ["gemini-4-hydrogen", "gemini-4-neon", "gemini-4-carbon"],
     description: "AICodeMirror",
     category: "third_party",
     isPartner: true,
     partnerPromotionKey: "aicodemirror",
-    endpointCandidates: ["https://api.aicodemirror.ai/api/gemini"],
+    endpointCandidates: [
+      "https://api.aicodemirror.net",
+      "https://api.claudecode.net.cn",
+      "https://api.aicodemirror.ai",
+    ],
     icon: "aicodemirror",
     iconColor: "#000000",
   },
@@ -141,6 +152,8 @@ export const geminiProviderPresets: GeminiProviderPreset[] = [
     },
     baseURL: "https://api.pateway.ai",
     model: "gemini-3.8-flash",
+    // 型号查不到公开列表，按多数中转都有的三个填，未用真 Key 验证（2026-12-07）
+    agyModels: ["gemini-4-hydrogen", "gemini-4-neon", "gemini-4-carbon"],
     description: "PatewayAI",
     category: "aggregator",
     isPartner: true,
@@ -162,6 +175,8 @@ export const geminiProviderPresets: GeminiProviderPreset[] = [
     },
     baseURL: "https://api.hao.ai/gemini",
     model: "gemini-3.8-flash",
+    // 型号查不到公开列表，按多数中转都有的三个填，未用真 Key 验证（2026-12-07）
+    agyModels: ["gemini-4-hydrogen", "gemini-4-neon", "gemini-4-carbon"],
     description: "hao.ai",
     category: "aggregator",
     isPartner: true,
@@ -183,6 +198,8 @@ export const geminiProviderPresets: GeminiProviderPreset[] = [
     },
     baseURL: "https://www.string.ink",
     model: "gemini-3.8-flash",
+    // 型号查不到公开列表，按多数中转都有的三个填，未用真 Key 验证（2026-12-07）
+    agyModels: ["gemini-4-hydrogen", "gemini-4-neon", "gemini-4-carbon"],
     description: "StringAI",
     category: "aggregator",
     isPartner: true,
@@ -205,6 +222,8 @@ export const geminiProviderPresets: GeminiProviderPreset[] = [
     },
     baseURL: "https://api.fenno.ai",
     model: "gemini-3-flash-preview",
+    // 型号查不到公开列表，按多数中转都有的三个填，未用真 Key 验证（2026-12-07）
+    agyModels: ["gemini-4-hydrogen", "gemini-4-neon", "gemini-4-carbon"],
     description: "FennoAI",
     category: "aggregator",
     isPartner: true,
@@ -213,17 +232,17 @@ export const geminiProviderPresets: GeminiProviderPreset[] = [
   },
   {
     name: "RunAPI",
-    websiteUrl: "https://runapi.host",
-    apiKeyUrl: "https://runapi.host/register?aff=iOKB",
+    websiteUrl: "https://runapi.site",
+    apiKeyUrl: "https://runapi.site/register?aff=iOKB",
     // runapi.host/api/pricing（2026-10-31）：Gemini 模型带 gemini 端点类型，原生 /v1beta 在站点根
     settingsConfig: {
       env: {
-        GOOGLE_GEMINI_BASE_URL: "https://runapi.host",
+        GOOGLE_GEMINI_BASE_URL: "https://runapi.site",
         GEMINI_API_KEY: "",
         GEMINI_MODEL: "gemini-3.8-flash",
       },
     },
-    baseURL: "https://runapi.host",
+    baseURL: "https://runapi.site",
     model: "gemini-3.8-flash",
     agyModels: [
       "gemini-4-hydrogen",
@@ -235,8 +254,38 @@ export const geminiProviderPresets: GeminiProviderPreset[] = [
     category: "aggregator",
     isPartner: true,
     partnerPromotionKey: "runapi",
-    endpointCandidates: ["https://runapi.host", "https://runapi.co"],
+    endpointCandidates: [
+      "https://runapi.site",
+      "https://runapi.host",
+      "https://runapi.co",
+    ],
     icon: "runapi",
+  },
+  {
+    name: "ModelGo",
+    websiteUrl: "https://modelgo.ai",
+    apiKeyUrl:
+      "https://modelgo.ai/?utm_source=cc-switch&utm_medium=sponsorship&utm_content=app&campaign_id=cc-switch&ad_group_id=app",
+    // 未用真 Key 验证：多轮工具调用时 thought_signature 是否由上游补回未知
+    settingsConfig: {
+      env: {
+        GOOGLE_GEMINI_BASE_URL: "https://api.modelgo.ai",
+        GEMINI_API_KEY: "",
+      },
+    },
+    baseURL: "https://api.modelgo.ai",
+    agyModels: [
+      "gemini-4-hydrogen",
+      "gemini-4-neon",
+      "gemini-4-carbon",
+      "gemini-4-argon",
+    ],
+    apiFormat: "openai_chat",
+    description: "ModelGo",
+    category: "aggregator",
+    isPartner: true,
+    partnerPromotionKey: "modelgo",
+    icon: "modelgo",
   },
   {
     name: "OpenModel",
@@ -413,6 +462,9 @@ export const geminiProviderPresets: GeminiProviderPreset[] = [
     },
     baseURL: "https://api.qnaigc.com/bypass/vertex",
     model: "gemini-3.8-flash",
+    // 没有 GET /v1beta/models（404），不写表 agy 取不到模型；型号取自 api.modelink.ai/v1/models
+    // （2026-12-07，没有 Neon），原生路由用不带 google/ 前缀的 ID，未用真 Key 验证
+    agyModels: ["gemini-4-hydrogen", "gemini-4-carbon", "gemini-4-argon"],
     description: "Qiniu",
     category: "aggregator",
     isPartner: true,
@@ -555,16 +607,16 @@ export const geminiProviderPresets: GeminiProviderPreset[] = [
   },
   {
     name: "9527CODE",
-    websiteUrl: "https://9527.codes/register?channel=ccs",
-    apiKeyUrl: "https://9527.codes/register?channel=ccs",
+    websiteUrl: "https://9527code.fun/register?channel=ccs",
+    apiKeyUrl: "https://9527code.fun/register?channel=ccs",
     settingsConfig: {
       env: {
-        GOOGLE_GEMINI_BASE_URL: "https://9527.codes",
+        GOOGLE_GEMINI_BASE_URL: "https://9527code.fun",
         GEMINI_API_KEY: "",
         GEMINI_MODEL: "gemini-3.8-flash",
       },
     },
-    baseURL: "https://9527.codes",
+    baseURL: "https://9527code.fun",
     model: "gemini-3.8-flash",
     agyModels: [
       "gemini-4-hydrogen",
@@ -577,6 +629,8 @@ export const geminiProviderPresets: GeminiProviderPreset[] = [
     isPartner: true,
     partnerPromotionKey: "9527code",
     endpointCandidates: [
+      "https://9527code.fun",
+      "https://9527code.fit",
       "https://9527.codes",
       "https://api.9527.codes",
       "https://cdn.9527.codes",
@@ -663,6 +717,8 @@ export const geminiProviderPresets: GeminiProviderPreset[] = [
     },
     baseURL: "https://api.modelverse.cn",
     model: "gemini-3.8-flash",
+    // 型号查不到公开列表，按多数中转都有的三个填，未用真 Key 验证（2026-12-07）
+    agyModels: ["gemini-4-hydrogen", "gemini-4-neon", "gemini-4-carbon"],
     description: "Compshare",
     category: "aggregator",
     isPartner: true,
@@ -702,6 +758,9 @@ export const geminiProviderPresets: GeminiProviderPreset[] = [
     },
     baseURL: "https://node-hk.sssaicodeapi.com/api",
     model: "gemini-3.8-flash",
+    // 没有 GET /v1beta/models（404），不写表 agy 取不到模型；型号查不到公开列表，
+    // 按多数中转都有的三个填，未用真 Key 验证（2026-12-07）
+    agyModels: ["gemini-4-hydrogen", "gemini-4-neon", "gemini-4-carbon"],
     description: "SSSAiCode",
     category: "third_party",
     isPartner: true,
@@ -830,10 +889,10 @@ export const geminiProviderPresets: GeminiProviderPreset[] = [
     },
     baseURL: "https://www.dmxapi.cn",
     model: "gemini-3.8-flash",
+    // 型号查不到公开列表，按多数中转都有的三个填，未用真 Key 验证（2026-12-07）
+    agyModels: ["gemini-4-hydrogen", "gemini-4-neon", "gemini-4-carbon"],
     description: "DMXAPI",
     category: "aggregator",
-    isPartner: true,
-    partnerPromotionKey: "dmxapi",
     endpointCandidates: ["https://www.dmxapi.cn", "https://api.dmxapi.cn"],
     icon: "dmxapi",
   },

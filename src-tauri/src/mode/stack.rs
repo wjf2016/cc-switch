@@ -977,7 +977,7 @@ pub struct StackMemberView {
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct StackSubagentModel {
-    /// 发布给客户端的模型 id（`ccs-<key>/<model>`），也是写进 `[agents]` 的值。
+    /// 发布给客户端的模型 id（第三方为 `ccs-<key>/<model>`，官方为原生 ID），也是写进 `[agents]` 的值。
     pub id: String,
     pub provider_id: String,
     /// `<模型显示名>（<供应商名>）`，和模型选择器里一样。
@@ -1010,8 +1010,8 @@ pub struct StackView {
     /// Codex 客户端还在用旧的模型列表（启动时读的目录），Stack 模型看不到，要重启才行。
     #[serde(skip_serializing_if = "Option::is_none")]
     pub stale_clients: Option<StaleClients>,
-    /// `stale_clients` 对应的目录和登录（见 `codex_client_catalog::revision`）：用户关掉提示后，
-    /// 同一个供应商上目录又改了，这个值变了，前端重新显示。
+    /// `stale_clients` 对应的哪一代目录和登录（见 `codex_client_catalog::revision`）：用户关掉
+    /// 提示后，切走再切回或换了登录会换代，这个值变了，前端重新显示。同一份反复写入不换代。
     #[serde(skip_serializing_if = "Option::is_none")]
     pub stale_revision: Option<String>,
     /// Codex：聚合面板「子代理模型」下拉的选项，发布 Stack 模型的成员按名单顺序。

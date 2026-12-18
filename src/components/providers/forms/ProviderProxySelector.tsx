@@ -1,3 +1,4 @@
+import { useId } from "react";
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/ui/button";
 import { Label } from "@/components/ui/label";
@@ -47,10 +48,11 @@ export function ProviderProxySelector({
   onOpenProxySettings,
 }: ProviderProxySelectorProps) {
   const { t } = useTranslation();
+  const selectId = useId();
 
   return (
     <div className="space-y-2">
-      <Label>
+      <Label htmlFor={selectId}>
         {t("providerForm.proxyServer", { defaultValue: "代理服务器" })}
       </Label>
 
@@ -66,7 +68,7 @@ export function ProviderProxySelector({
               onChange(nextValue === DIRECT_CONNECTION_VALUE ? "" : nextValue)
             }
           >
-            <SelectTrigger>
+            <SelectTrigger id={selectId}>
               <SelectValue
                 placeholder={t("providerForm.proxyDirect", {
                   defaultValue: "直连（不使用代理）",
