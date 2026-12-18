@@ -7,6 +7,7 @@ impl RequestForwarder {
     /// Send one prepared request. Streaming requests bound only the wait for
     /// response headers (first-byte timeout); the body is left to the stream
     /// processor's idle timeout.
+    #[cfg(test)]
     #[allow(clippy::too_many_arguments)]
     pub(super) async fn send_upstream(
         &self,
@@ -18,7 +19,37 @@ impl RequestForwarder {
         body_bytes: Vec<u8>,
         request_is_streaming: bool,
         preserve_exact_header_case: bool,
-        upstream_proxy_url: Option<String>,
+        deadline: Option<tokio::time::Instant>,
+    ) -> Result<ProxyResponse, ProxyError> {
+        self.send_upstream_with_proxy(
+            url,
+            target_for_log,
+            method,
+            headers,
+            extensions,
+            body_bytes,
+            request_is_streaming,
+            preserve_exact_header_case,
+            None,
+            deadline,
+        )
+        .await
+    }
+
+    /// Send one prepared request with an optional provider-bound proxy override.
+    #[allow(clippy::too_many_arguments)]
+    pub(super) async fn send_upstream_with_proxy(
+        &self,
+        url: &str,
+        target_for_log: &str,
+        method: &http::Method,
+        headers: http::HeaderMap,
+        extensions: &Extensions,
+        body_bytes: Vec<u8>,
+        request_is_streaming: bool,
+        preserve_exact_header_case: bool,
+        provider_proxy_url: Option<&str>,
+        deadline: Option<tokio::time::Instant>,
     ) -> Result<ProxyResponse, ProxyError> {
         // 确定超时
         let timeout = if self.non_streaming_timeout.is_zero() {
@@ -26,8 +57,45 @@ impl RequestForwarder {
         } else {
             self.non_streaming_timeout
         };
+        let started = tokio::time::Instant::now();
+        if deadline.is_some_and(|at| at <= started) {
+            return Err(ProxyError::Timeout(
+                "Copilot Auto request deadline elapsed".into(),
+            ));
+        }
+        // 两条传输路径都使用首包超时等待响应头，并受 Copilot Auto 总截止时间约束。
+        let effective_deadline = if request_is_streaming {
+            let configured = if self.streaming_first_byte_timeout.is_zero() {
+                timeout
+            } else {
+                self.streaming_first_byte_timeout
+            };
+            let header_deadline = started + configured;
+            Some(
+                deadline
+                    .map(|at| at.min(header_deadline))
+                    .unwrap_or(header_deadline),
+            )
+        } else {
+            deadline
+        };
 
-        // 代理 URL 由调用方传入（供应商显式绑定代理优先，否则回退到全局代理）
+        let send_timeout = effective_deadline
+            .map(|at| at.saturating_duration_since(started))
+            .unwrap_or(timeout);
+
+        // 获取代理 URL 与客户端（本机地址始终直连；否则优先供应商绑定代理，其次全局代理）
+        let (global_proxy_url, global_client) = crate::proxy::http_client::upstream_for_url(url);
+        let explicit_provider_proxy = if crate::proxy::http_client::is_loopback_url(url) {
+            None
+        } else {
+            provider_proxy_url
+                .map(str::trim)
+                .filter(|proxy| !proxy.is_empty())
+        };
+        let upstream_proxy_url = explicit_provider_proxy
+            .map(str::to_owned)
+            .or(global_proxy_url);
 
         // SOCKS5 代理不支持 CONNECT 隧道，需要用 reqwest
         let is_socks_proxy = upstream_proxy_url
@@ -42,60 +110,139 @@ impl RequestForwarder {
             log::debug!(
                 "[Forwarder] Using pooled reqwest client (preserve_exact_header_case={preserve_exact_header_case}, socks_proxy={is_socks_proxy})"
             );
-            let client = if is_socks_proxy || upstream_proxy_url.is_some() {
-                crate::proxy::http_client::build_client(upstream_proxy_url.as_deref())
+            let body = bytes::Bytes::from(body_bytes);
+            // 最多发送两次。未配置显式代理时客户端按「跟随系统代理」构建，而系统代理只在
+            // 构建时解析一次：系统代理在运行期退出或换端口后，全局客户端还往旧端口连、
+            // 立刻被拒。连接被拒就换一个按当前系统代理状态新建的候选客户端再试一次，重试
+            // 成功才替换全局客户端；重试也被拒说明与系统代理无关，别的上游的连接池不受影响。
+            let mut client = if let Some(proxy_url) = explicit_provider_proxy {
+                crate::proxy::http_client::build_client(Some(proxy_url))
                     .map_err(ProxyError::ForwardFailed)?
             } else {
-                crate::proxy::http_client::get_for_url(url)
+                global_client
             };
-            let mut request = client.request(method.clone(), url);
-            if request_is_streaming {
-                // reqwest 的 timeout 是整请求超时；流式请求交给 response_processor
-                // 的首包/静默期超时控制，避免长流被总时长误杀。
-                request = request.timeout(std::time::Duration::from_secs(24 * 60 * 60));
-            } else if !self.non_streaming_timeout.is_zero() {
-                request = request.timeout(self.non_streaming_timeout);
-            }
-            for (key, value) in &headers {
-                request = request.header(key, value);
-            }
-            let send = request.body(body_bytes).send();
-            let send_result = if request_is_streaming {
-                let header_timeout = if self.streaming_first_byte_timeout.is_zero() {
-                    timeout
+            // 重试用的是候选客户端时，记下它新建时看到的全局代际，成功后据此判断能否替换全局客户端
+            let mut candidate_generation = None;
+            let response = loop {
+                let mut request = client.request(method.clone(), url);
+                if request_is_streaming {
+                    // reqwest 的 timeout 是整请求超时；流式请求交给 response_processor
+                    // 的首包/静默期超时控制，避免长流被总时长误杀。
+                    // Only bound waiting for response headers here. Once headers arrive the
+                    // stream owns its first-chunk and idle windows; a short total reqwest
+                    // timeout would truncate otherwise healthy long completions.
+                    request = request.timeout(std::time::Duration::from_secs(24 * 60 * 60));
+                } else if deadline.is_some() || !self.non_streaming_timeout.is_zero() {
+                    // 有总截止时间时只拿剩余时间，重试不会重新获得完整的 send_timeout
+                    let total = deadline.map_or(send_timeout, |at| {
+                        at.saturating_duration_since(tokio::time::Instant::now())
+                    });
+                    request = request.timeout(total);
+                }
+                for (key, value) in &headers {
+                    request = request.header(key, value);
+                }
+                let header_deadline = if request_is_streaming {
+                    Some(effective_deadline.expect("streaming requests have a header deadline"))
                 } else {
-                    self.streaming_first_byte_timeout
+                    None
                 };
-                tokio::time::timeout(header_timeout, send)
-                    .await
-                    .map_err(|_| {
-                        ProxyError::Timeout(format!(
+                let send = request.body(body.clone()).send();
+                match send_awaiting_headers(send, header_deadline).await {
+                    Ok(response) => break Ok(response),
+                    Err(SendError::FirstByteTimeout) => {
+                        break Err(ProxyError::Timeout(format!(
                             "流式响应首包超时: {}s（上游未返回响应头）",
-                            header_timeout.as_secs()
-                        ))
-                    })?
-            } else {
-                send.await
+                            send_timeout.as_secs()
+                        )));
+                    }
+                    Err(SendError::Transport(error)) => {
+                        // 截止时间已过就不再重试，保留原始连接错误
+                        let deadline_passed =
+                            effective_deadline.is_some_and(|at| at <= tokio::time::Instant::now());
+                        let candidate = if explicit_provider_proxy.is_none()
+                            && candidate_generation.is_none()
+                            && !deadline_passed
+                            && is_stale_system_proxy_refusal(&error, url)
+                        {
+                            crate::proxy::http_client::system_proxy_candidate()
+                        } else {
+                            None
+                        };
+                        match candidate {
+                            Some((fresh, seen_generation)) => {
+                                client = fresh;
+                                candidate_generation = Some(seen_generation);
+                            }
+                            None => break Err(map_reqwest_send_error(error)),
+                        }
+                    }
+                }
             };
-            let reqwest_resp = send_result.map_err(map_reqwest_send_error)?;
-            ProxyResponse::Reqwest(reqwest_resp)
+            let response = response?;
+            if let Some(seen_generation) = candidate_generation {
+                crate::proxy::http_client::adopt_system_proxy_candidate(client, seen_generation);
+            }
+            ProxyResponse::Reqwest(response)
         } else {
             // HTTP 代理或直连：走 hyper raw write（保持 header 大小写）
             // 如果有 HTTP 代理，hyper_client 会用 CONNECT 隧道穿过代理
             let uri: http::Uri = url.parse().map_err(|e| {
                 ProxyError::ForwardFailed(format!("Invalid upstream URL ({target_for_log}): {e}"))
             })?;
-            crate::proxy::hyper_client::send_request(
+            let send = crate::proxy::hyper_client::send_request(
                 uri,
                 target_for_log,
                 method.clone(),
                 headers,
                 extensions.clone(),
                 body_bytes,
-                timeout,
+                send_timeout,
                 upstream_proxy_url.as_deref(),
-            )
-            .await?
+            );
+            if let Some(deadline) = effective_deadline {
+                tokio::time::timeout_at(deadline, send)
+                    .await
+                    .map_err(|_| {
+                        ProxyError::Timeout("Upstream response header deadline elapsed".into())
+                    })??
+            } else {
+                send.await?
+            }
         })
     }
+}
+
+/// pooled reqwest 路径一次发送没拿到响应头
+enum SendError {
+    /// 流式请求在首包截止时间内没等到响应头
+    FirstByteTimeout,
+    /// 传输失败。保留 reqwest 原始错误，调用方据此判断要不要换客户端重试
+    Transport(reqwest::Error),
+}
+
+/// 发送请求，只等响应头；响应体交给 response_processor 的首包/静默期超时控制
+async fn send_awaiting_headers(
+    send: impl std::future::Future<Output = Result<reqwest::Response, reqwest::Error>>,
+    header_deadline: Option<tokio::time::Instant>,
+) -> Result<reqwest::Response, SendError> {
+    let response = match header_deadline {
+        Some(deadline) => tokio::time::timeout_at(deadline, send)
+            .await
+            .map_err(|_| SendError::FirstByteTimeout)?,
+        None => send.await,
+    };
+    response.map_err(SendError::Transport)
+}
+
+/// 连接失败是否值得换一个按当前系统代理状态新建的客户端重试
+///
+/// 系统代理在运行期退出或换端口后，按旧状态构建的客户端往旧端口建连接，会立刻被拒。
+/// 其余连不上的原因（超时、DNS、TLS、被防火墙拦截）换个客户端也一样，重试只会把
+/// failover 前的等待拖长。本机上游走的是直连客户端，与系统代理无关。
+pub(super) fn is_stale_system_proxy_refusal(error: &reqwest::Error, url: &str) -> bool {
+    use crate::proxy::error::{classify_reqwest_error, NetworkErrorKind};
+
+    classify_reqwest_error(error) == NetworkErrorKind::Refused
+        && !crate::proxy::http_client::is_loopback_url(url)
 }

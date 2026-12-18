@@ -21,6 +21,7 @@ import {
   FormMessage,
 } from "@/components/ui/form";
 import { Input } from "@/components/ui/input";
+import { ImeSafeInput } from "@/components/ui/ime-safe-input";
 import { Label } from "@/components/ui/label";
 import {
   Dialog,
@@ -72,6 +73,7 @@ import {
   findRequestHeaderValue,
   normalizeRequestHeaders,
 } from "./helpers/requestHeaders";
+import { normalizeProviderKey } from "./helpers/providerKey";
 import {
   yamlNodeFromText,
   yamlNodeToText,
@@ -632,9 +634,15 @@ export function PiProviderForm({
   const modelFetchGenerationRef = useRef(0);
   const [formError, setFormError] = useState<string | null>(null);
   const [modelInfoDialogOpen, setModelInfoDialogOpen] = useState(false);
-  const [modelInfoCandidates, setModelInfoCandidates] = useState<ModelInfo[]>([]);
-  const [selectedModelInfoId, setSelectedModelInfoId] = useState<string | null>(null);
-  const [modelInfoTargetKey, setModelInfoTargetKey] = useState<string | null>(null);
+  const [modelInfoCandidates, setModelInfoCandidates] = useState<ModelInfo[]>(
+    [],
+  );
+  const [selectedModelInfoId, setSelectedModelInfoId] = useState<string | null>(
+    null,
+  );
+  const [modelInfoTargetKey, setModelInfoTargetKey] = useState<string | null>(
+    null,
+  );
   const [isFetchingModelInfo, setIsFetchingModelInfo] = useState(false);
   const [modelNameError, setModelNameError] = useState<string | null>(null);
   const initialModels = useMemo<PiModelDraft[]>(() => {
@@ -754,6 +762,11 @@ export function PiProviderForm({
     [updateSettingsConfig],
   );
 
+  // Returns false when the settings JSON draft cannot be parsed, so callers
+  // can roll back state they mutated alongside the models (see addModel).
+  // That is not a user-visible rejection path: every control that commits
+  // models sits inside the fieldset isSettingsConfigValid disables, so a
+  // keystroke cannot reach an unparseable draft.
   const commitModels = useCallback(
     (nextModels: PiModelDraft[]) => {
       if (!syncModelsToSettingsConfig(nextModels)) return false;
@@ -1241,11 +1254,15 @@ export function PiProviderForm({
           return;
         }
         setModelInfoCandidates(candidates);
-        setSelectedModelInfoId(candidates.length === 1 ? candidates[0].modelId : null);
+        setSelectedModelInfoId(
+          candidates.length === 1 ? candidates[0].modelId : null,
+        );
         setModelInfoTargetKey(model.key);
         setModelInfoDialogOpen(true);
       } catch (error) {
-        toast.error(`${t("pi.form.modelInfoLoadFailed", "获取模型信息失败")}: ${String(error)}`);
+        toast.error(
+          `${t("pi.form.modelInfoLoadFailed", "获取模型信息失败")}: ${String(error)}`,
+        );
       } finally {
         setIsFetchingModelInfo(false);
       }
@@ -1416,11 +1433,6 @@ export function PiProviderForm({
     },
     [updateSettingsConfig],
   );
-
-  const handleProviderKeyChange = useCallback((value: string) => {
-    const normalized = value.toLowerCase().replace(/[^a-z0-9-]/g, "");
-    setProviderKey(normalized);
-  }, []);
 
   const submit = async (identity: ProviderFormData) => {
     onSubmittingChange?.(true);
@@ -1723,6 +1735,10 @@ export function PiProviderForm({
           </p>
         )}
 
+        {/* The JSON editor below stays outside this fieldset so an unparseable
+            draft remains repairable. Disabling everything else is what keeps
+            the structured controls and the draft from disagreeing: no field
+            can commit while updateSettingsConfig would reject the write. */}
         {hasConfigurationSelection && (
           <fieldset
             disabled={!isSettingsConfigValid || Boolean(ompError)}
@@ -1735,12 +1751,11 @@ export function PiProviderForm({
                   <Label htmlFor="pi-provider-key" className={REQUIRED_LABEL}>
                     {t("pi.form.providerKey")}
                   </Label>
-                  <Input
+                  <ImeSafeInput
                     id="pi-provider-key"
                     value={providerKey}
-                    onChange={(event) =>
-                      handleProviderKeyChange(event.target.value)
-                    }
+                    onValueChange={setProviderKey}
+                    normalize={normalizeProviderKey}
                     disabled={isEdit}
                     placeholder="my-provider"
                     autoComplete="off"
@@ -1896,11 +1911,11 @@ export function PiProviderForm({
                             />
                           </Button>
                           <div className="flex min-w-0 flex-1 gap-1">
-                            <Input
+                            <ImeSafeInput
                               id={`pi-model-id-${model.key}`}
                               value={model.id}
-                              onChange={(event) =>
-                                changeModelId(model.key, event.target.value)
+                              onValueChange={(next) =>
+                                changeModelId(model.key, next)
                               }
                               placeholder="model-id"
                               aria-label={t("pi.form.modelId")}
@@ -1917,13 +1932,13 @@ export function PiProviderForm({
                             )}
                           </div>
                           <div className="min-w-0 flex-1 space-y-1">
-                            <Input
+                            <ImeSafeInput
                               id={`pi-model-name-${model.key}`}
                               value={model.name}
-                              onChange={(event) => {
+                              onValueChange={(next) => {
                                 setModelNameError(null);
                                 updateModelOverride(model.key, {
-                                  name: event.target.value,
+                                  name: next,
                                   hasName: true,
                                 });
                               }}
@@ -2244,20 +2259,19 @@ export function PiProviderForm({
                                                     "pi.form.thinkingLevelMapTo",
                                                   )}
                                                 </label>
-                                                <Input
+                                                <ImeSafeInput
                                                   value={
                                                     typeof mappedValue ===
                                                     "string"
                                                       ? mappedValue
                                                       : level
                                                   }
-                                                  onChange={(event) =>
+                                                  onValueChange={(next) =>
                                                     updateThinkingLevelMap(
                                                       model.key,
                                                       (map) => ({
                                                         ...map,
-                                                        [level]:
-                                                          event.target.value,
+                                                        [level]: next,
                                                       }),
                                                     )
                                                   }
@@ -2444,9 +2458,14 @@ export function PiProviderForm({
         >
           <DialogContent className="max-w-lg" zIndex="top">
             <DialogHeader>
-              <DialogTitle>{t("pi.form.modelInfoTitle", "确认模型信息")}</DialogTitle>
+              <DialogTitle>
+                {t("pi.form.modelInfoTitle", "确认模型信息")}
+              </DialogTitle>
               <DialogDescription>
-                {t("pi.form.modelInfoDescription", "请选择并确认要填入的模型信息")}
+                {t(
+                  "pi.form.modelInfoDescription",
+                  "请选择并确认要填入的模型信息",
+                )}
               </DialogDescription>
             </DialogHeader>
             <div className="space-y-2">
@@ -2458,19 +2477,33 @@ export function PiProviderForm({
                   onClick={() => setSelectedModelInfoId(candidate.modelId)}
                 >
                   <div className="font-medium">{candidate.name}</div>
-                  <div className="mt-1 text-xs text-muted-foreground">{candidate.modelId}</div>
+                  <div className="mt-1 text-xs text-muted-foreground">
+                    {candidate.modelId}
+                  </div>
                   <div className="mt-2 grid grid-cols-2 gap-2 text-sm">
-                    <span>{t("pi.form.contextWindow")}: {candidate.context}</span>
-                    <span>{t("pi.form.maxTokens")}: {candidate.output}</span>
+                    <span>
+                      {t("pi.form.contextWindow")}: {candidate.context}
+                    </span>
+                    <span>
+                      {t("pi.form.maxTokens")}: {candidate.output}
+                    </span>
                   </div>
                 </button>
               ))}
             </div>
             <DialogFooter>
-              <Button type="button" variant="outline" onClick={() => setModelInfoDialogOpen(false)}>
+              <Button
+                type="button"
+                variant="outline"
+                onClick={() => setModelInfoDialogOpen(false)}
+              >
                 {t("common.cancel")}
               </Button>
-              <Button type="button" disabled={!selectedModelInfoId} onClick={applySelectedModelInfo}>
+              <Button
+                type="button"
+                disabled={!selectedModelInfoId}
+                onClick={applySelectedModelInfo}
+              >
                 {t("common.confirm")}
               </Button>
             </DialogFooter>
